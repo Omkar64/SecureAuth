@@ -8,7 +8,7 @@ import { Shield, Eye, EyeOff, CheckCircle2, XCircle, Loader2 } from 'lucide-reac
 import { checkPasswordStrength } from '@/lib/passwordStrength';
 import { usePasswordPolicies, validatePasswordAgainstPolicies } from '@/hooks/usePasswordPolicies';
 import { toast } from 'sonner';
-import { lovable } from '@/integrations/lovable/index';
+import { supabase } from '@/integrations/supabase/client';
 
 export default function SignupPage() {
   const { signUp } = useAuth();
