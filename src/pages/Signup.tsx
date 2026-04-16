@@ -47,8 +47,11 @@ export default function SignupPage() {
 
   const handleSocialLogin = async (provider: 'google' | 'apple') => {
     setSocialLoading(provider);
-    const { error } = await lovable.auth.signInWithOAuth(provider, {
-      redirect_uri: window.location.origin,
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: {
+        redirectTo: window.location.origin,
+      },
     });
     if (error) {
       toast.error(error.message || `Failed to sign in with ${provider}`);
