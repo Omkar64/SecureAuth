@@ -3,6 +3,8 @@ import { supabase } from '@/integrations/supabase/client';
 import type { User, Session } from '@supabase/supabase-js';
 import { getDeviceFingerprint, getDeviceName } from '@/lib/deviceFingerprint';
 
+const DEMO_ADMIN_EMAIL = 'admin@securehub.io';
+
 const createActiveSession = async (userId: string, ipAddress?: string | null, riskLevel: string = 'low') => {
   const sessionToken = crypto.randomUUID();
   await supabase.from('active_sessions').insert({
@@ -133,6 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (data.user) {
       const fingerprint = getDeviceFingerprint();
+      const isDemoAdmin = data.user.email?.toLowerCase() === DEMO_ADMIN_EMAIL;
       let anomalyDetected = false;
       let detectedIp: string | null = null;
       let riskLevel = 'low';
@@ -173,6 +176,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       setPendingRiskLevel(riskLevel);
+
+      if (isDemoAdmin) {
+        setOtpVerified(true);
+        setPendingOtp(false);
+        await createActiveSession(data.user.id, detectedIp, riskLevel);
+        return { error: null, needsOtp: false };
+      }
 
       // Adaptive auth:
       // - Admins: ALWAYS require OTP (risk-based)

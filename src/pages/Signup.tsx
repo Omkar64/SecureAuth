@@ -42,6 +42,8 @@ export default function SignupPage() {
       const code = (error as any)?.code || '';
       if (code === 'over_email_send_rate_limit' || msg.toLowerCase().includes('rate limit')) {
         toast.error('Email rate limit reached. Please wait ~1 hour and try again, or sign in with an existing account.', { duration: 8000 });
+      } else if (code === 'unexpected_failure' && msg.toLowerCase().includes('confirmation email')) {
+        toast.error('Supabase could not send the confirmation email. Check your Auth SMTP/email provider settings, then try again.', { duration: 10000 });
       } else {
         toast.error(msg || 'Signup failed');
       }
