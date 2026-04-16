@@ -5,7 +5,7 @@ import {
   Shield, LayoutDashboard, Activity, Users, LogOut,
   ChevronLeft, ChevronRight, Lock, FileText, Globe, Bell, Monitor,
   BarChart3, FlaskConical, Radio, Settings, FileBarChart, AppWindow, Server, UserPlus,
-  Network, TestTubes
+  Network, TestTubes, Eye
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -24,6 +24,7 @@ export function AppSidebar() {
     { to: '/ip-management', label: 'IP Management', icon: Globe, roles: ['admin'] as const },
     { to: '/alerts', label: 'Security Alerts', icon: Bell, roles: ['user', 'admin', 'security_analyst'] as const },
     { to: '/sessions', label: 'Active Sessions', icon: Monitor, roles: ['user', 'admin', 'security_analyst'] as const },
+    { to: '/activity', label: 'My Activity (UBA)', icon: Eye, roles: ['user', 'admin', 'security_analyst'] as const },
     { to: '/reports', label: 'Reports', icon: FileBarChart, roles: ['admin', 'security_analyst'] as const },
     { to: '/policies', label: 'Policies', icon: Settings, roles: ['admin'] as const },
     { to: '/testing', label: 'Security Testing', icon: FlaskConical, roles: ['admin'] as const },
