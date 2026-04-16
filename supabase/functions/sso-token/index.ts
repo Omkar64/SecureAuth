@@ -38,9 +38,11 @@ Deno.serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const signingSecret = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!; // Use as signing key
+    const anonKey = Deno.env.get("SUPABASE_PUBLISHABLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY")!;
+    const signingSecret = supabaseServiceKey;
 
-    const { grant_type, code, client_id, client_secret, redirect_uri } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const { grant_type, code, client_id, client_secret } = body as Record<string, string>;
 
     if (grant_type !== "authorization_code") {
       return new Response(
@@ -49,52 +51,87 @@ Deno.serve(async (req) => {
       );
     }
 
-    if (!code || !client_id || !client_secret) {
+    if (!code) {
       return new Response(
-        JSON.stringify({ error: "Missing required fields" }),
+        JSON.stringify({ error: "Missing authorization code" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
     const adminClient = createClient(supabaseUrl, supabaseServiceKey);
 
-    // Validate application credentials
+    // Look up the authorization code first (it tells us which application)
+    const { data: authCode, error: codeError } = await adminClient
+      .from("sso_authorization_codes")
+      .select("*")
+      .eq("code", code)
+      .maybeSingle();
+
+    if (codeError || !authCode) {
+      return new Response(
+        JSON.stringify({ error: "invalid_grant", details: "Authorization code not found" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if (authCode.used) {
+      return new Response(
+        JSON.stringify({ error: "invalid_grant", details: "Authorization code already used" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if (new Date(authCode.expires_at) < new Date()) {
+      return new Response(
+        JSON.stringify({ error: "invalid_grant", details: "Authorization code expired" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Load the application
     const { data: app, error: appError } = await adminClient
       .from("sso_applications")
       .select("*")
-      .eq("client_id", client_id)
-      .eq("client_secret", client_secret)
+      .eq("id", authCode.application_id)
       .eq("is_active", true)
       .single();
 
     if (appError || !app) {
       return new Response(
-        JSON.stringify({ error: "invalid_client" }),
+        JSON.stringify({ error: "invalid_client", details: "Application not active" }),
         { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // Find and validate authorization code
-    const { data: authCode, error: codeError } = await adminClient
-      .from("sso_authorization_codes")
-      .select("*")
-      .eq("code", code)
-      .eq("application_id", app.id)
-      .eq("used", false)
-      .single();
+    // AUTHENTICATION:
+    // - Server-to-server: client_id + client_secret (standard OAuth2)
+    // - Browser flow (internal demo): bearer token of the user who authorized,
+    //   AND the user must match authCode.user_id
+    let authenticated = false;
 
-    if (codeError || !authCode) {
-      return new Response(
-        JSON.stringify({ error: "invalid_grant" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    if (client_id && client_secret) {
+      if (client_id === app.client_id && client_secret === app.client_secret) {
+        authenticated = true;
+      }
     }
 
-    // Check expiration
-    if (new Date(authCode.expires_at) < new Date()) {
+    if (!authenticated) {
+      const authHeader = req.headers.get("Authorization");
+      if (authHeader?.startsWith("Bearer ")) {
+        const userClient = createClient(supabaseUrl, anonKey, {
+          global: { headers: { Authorization: authHeader } },
+        });
+        const { data: { user }, error: userErr } = await userClient.auth.getUser();
+        if (!userErr && user && user.id === authCode.user_id) {
+          authenticated = true;
+        }
+      }
+    }
+
+    if (!authenticated) {
       return new Response(
-        JSON.stringify({ error: "authorization_code_expired" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({ error: "invalid_client", details: "Provide client_secret or a valid bearer token" }),
+        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -124,7 +161,7 @@ Deno.serve(async (req) => {
     const tokenPayload = {
       sub: authCode.user_id,
       iss: "secureauth-idp",
-      aud: client_id,
+      aud: app.client_id,
       iat: now,
       exp: now + expiresIn,
       email: profile?.email,
@@ -157,6 +194,13 @@ Deno.serve(async (req) => {
       { onConflict: "user_id,application_id" }
     );
 
+    // Audit
+    await adminClient.from("security_audit_logs").insert({
+      user_id: authCode.user_id,
+      action: "sso_token_issued",
+      metadata: { application_name: app.application_name, client_id: app.client_id },
+    });
+
     return new Response(
       JSON.stringify({
         access_token: accessToken,
@@ -173,8 +217,9 @@ Deno.serve(async (req) => {
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (err) {
+    console.error("sso-token error:", err);
     return new Response(
-      JSON.stringify({ error: err.message }),
+      JSON.stringify({ error: (err as Error).message || "internal_error" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

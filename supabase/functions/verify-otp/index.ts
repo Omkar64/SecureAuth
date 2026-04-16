@@ -6,9 +6,7 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
-// Verifies a Supabase Auth email OTP and logs the verification event.
-// The user must already be logged in (we identify them via their bearer token);
-// we then call Supabase's verifyOtp with type='email' to validate the code.
+// Verifies the 6-digit OTP code we generated and stored hashed in otp_codes.
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -49,31 +47,72 @@ Deno.serve(async (req) => {
 
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
-    // Verify the OTP using Supabase Auth (type=email for signInWithOtp codes)
-    const verifyClient = createClient(supabaseUrl, anonKey);
-    const { data, error } = await verifyClient.auth.verifyOtp({
-      email: user.email,
-      token: code,
-      type: "email",
-    });
+    // Hash the submitted code
+    const encoder = new TextEncoder();
+    const hashBuffer = await crypto.subtle.digest("SHA-256", encoder.encode(code));
+    const codeHash = Array.from(new Uint8Array(hashBuffer))
+      .map(b => b.toString(16).padStart(2, "0"))
+      .join("");
 
-    if (error || !data?.user) {
-      // Log failed attempt
+    // Find the most recent unused OTP for this user
+    const { data: otpRow, error: lookupErr } = await supabaseAdmin
+      .from("otp_codes")
+      .select("*")
+      .eq("user_id", user.id)
+      .eq("used", false)
+      .gt("expires_at", new Date().toISOString())
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (lookupErr || !otpRow) {
       await supabaseAdmin.from("login_logs").insert({
         user_id: user.id,
         email: user.email,
         status: "otp_failed",
-        failure_reason: error?.message || "Invalid OTP",
+        failure_reason: "No active OTP — request a new code",
         user_agent: req.headers.get("user-agent") || "",
       });
-
       return new Response(
-        JSON.stringify({ error: "Invalid or expired verification code" }),
+        JSON.stringify({ error: "Code expired or not found. Please request a new one." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // Log successful verification
+    // Lockout: max 5 attempts
+    if ((otpRow.attempts ?? 0) >= 5) {
+      await supabaseAdmin.from("otp_codes").update({ used: true }).eq("id", otpRow.id);
+      return new Response(
+        JSON.stringify({ error: "Too many attempts. Please request a new code." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Compare hashes
+    if (otpRow.code !== codeHash) {
+      await supabaseAdmin
+        .from("otp_codes")
+        .update({ attempts: (otpRow.attempts ?? 0) + 1 })
+        .eq("id", otpRow.id);
+
+      await supabaseAdmin.from("login_logs").insert({
+        user_id: user.id,
+        email: user.email,
+        status: "otp_failed",
+        failure_reason: "Invalid code",
+        user_agent: req.headers.get("user-agent") || "",
+      });
+
+      return new Response(
+        JSON.stringify({ error: "Invalid verification code" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Mark code used
+    await supabaseAdmin.from("otp_codes").update({ used: true }).eq("id", otpRow.id);
+
+    // Log success
     await supabaseAdmin.from("login_logs").insert({
       user_id: user.id,
       email: user.email,
