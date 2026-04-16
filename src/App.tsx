@@ -34,6 +34,8 @@ import SsoApplications from "./pages/SsoApplications";
 import SsoAdminRegistry from "./pages/SsoAdminRegistry";
 import SsoAppDemo from "./pages/SsoAppDemo";
 import NotFound from "./pages/NotFound";
+import HoneypotTrap from "./pages/HoneypotTrap";
+import UserActivity from "./pages/UserActivity";
 
 const queryClient = new QueryClient();
 
@@ -55,12 +57,19 @@ const App = () => (
             <Route path="/sso/authorize" element={<SsoAuthorize />} />
             <Route path="/sso/callback" element={<SsoCallback />} />
             <Route path="/sso/app-demo" element={<SsoAppDemo />} />
+            {/* Honeypot decoy routes — any access triggers critical alert + auto-block */}
+            <Route path="/admin-test" element={<HoneypotTrap />} />
+            <Route path="/super-secret" element={<HoneypotTrap />} />
+            <Route path="/.env" element={<HoneypotTrap />} />
+            <Route path="/wp-admin" element={<HoneypotTrap />} />
+            <Route path="/phpmyadmin" element={<HoneypotTrap />} />
             <Route element={
               <ProtectedRoute>
                 <DashboardLayout />
               </ProtectedRoute>
             }>
               <Route path="/dashboard" element={<UserDashboard />} />
+              <Route path="/activity" element={<UserActivity />} />
               <Route path="/sso/applications" element={<SsoApplications />} />
               <Route path="/sso/registry" element={
                 <ProtectedRoute requiredRole="admin">

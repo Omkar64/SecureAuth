@@ -23,6 +23,7 @@ export type Database = {
           is_active: boolean
           last_activity_at: string
           login_at: string
+          risk_level: string | null
           session_token: string
           user_id: string
         }
@@ -34,6 +35,7 @@ export type Database = {
           is_active?: boolean
           last_activity_at?: string
           login_at?: string
+          risk_level?: string | null
           session_token: string
           user_id: string
         }
@@ -45,6 +47,7 @@ export type Database = {
           is_active?: boolean
           last_activity_at?: string
           login_at?: string
+          risk_level?: string | null
           session_token?: string
           user_id?: string
         }
@@ -71,6 +74,39 @@ export type Database = {
           id?: string
           ip_address?: string
           reason?: string | null
+        }
+        Relationships: []
+      }
+      honeypot_access_logs: {
+        Row: {
+          created_at: string
+          device_fingerprint: string | null
+          id: string
+          ip_address: string
+          metadata: Json | null
+          path_accessed: string
+          user_agent: string | null
+          user_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          device_fingerprint?: string | null
+          id?: string
+          ip_address: string
+          metadata?: Json | null
+          path_accessed: string
+          user_agent?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          device_fingerprint?: string | null
+          id?: string
+          ip_address?: string
+          metadata?: Json | null
+          path_accessed?: string
+          user_agent?: string | null
+          user_id?: string | null
         }
         Relationships: []
       }
@@ -184,6 +220,9 @@ export type Database = {
           full_name: string
           id: string
           is_locked: boolean
+          last_known_country: string | null
+          last_known_lat: number | null
+          last_known_lon: number | null
           last_login_at: string | null
           locked_until: string | null
           password_changed_at: string | null
@@ -198,6 +237,9 @@ export type Database = {
           full_name?: string
           id?: string
           is_locked?: boolean
+          last_known_country?: string | null
+          last_known_lat?: number | null
+          last_known_lon?: number | null
           last_login_at?: string | null
           locked_until?: string | null
           password_changed_at?: string | null
@@ -212,6 +254,9 @@ export type Database = {
           full_name?: string
           id?: string
           is_locked?: boolean
+          last_known_country?: string | null
+          last_known_lat?: number | null
+          last_known_lon?: number | null
           last_login_at?: string | null
           locked_until?: string | null
           password_changed_at?: string | null
@@ -499,6 +544,39 @@ export type Database = {
           device_name?: string | null
           id?: string
           last_used_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      user_activity_logs: {
+        Row: {
+          action_type: string
+          created_at: string
+          device_fingerprint: string | null
+          id: string
+          ip_address: string | null
+          metadata: Json | null
+          request_path: string | null
+          user_id: string
+        }
+        Insert: {
+          action_type: string
+          created_at?: string
+          device_fingerprint?: string | null
+          id?: string
+          ip_address?: string | null
+          metadata?: Json | null
+          request_path?: string | null
+          user_id: string
+        }
+        Update: {
+          action_type?: string
+          created_at?: string
+          device_fingerprint?: string | null
+          id?: string
+          ip_address?: string | null
+          metadata?: Json | null
+          request_path?: string | null
           user_id?: string
         }
         Relationships: []

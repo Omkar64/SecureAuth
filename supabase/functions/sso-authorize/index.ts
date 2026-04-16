@@ -64,17 +64,24 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Validate redirect_uri — must match the registered URI or share the same origin path
-    const registeredUrl = new URL(app.redirect_uri);
-    const requestedUrl = new URL(redirect_uri);
-    if (registeredUrl.pathname !== requestedUrl.pathname || registeredUrl.origin !== requestedUrl.origin) {
-      // Also allow if both point to /sso/callback on same host pattern
-      if (requestedUrl.pathname !== "/sso/callback") {
+    // Validate redirect_uri — exact match OR same-origin /sso/callback (for internal demo apps)
+    try {
+      const registeredUrl = new URL(app.redirect_uri);
+      const requestedUrl = new URL(redirect_uri);
+      const exactMatch = registeredUrl.href === requestedUrl.href;
+      const sameOriginCallback = registeredUrl.origin === requestedUrl.origin
+        && requestedUrl.pathname === "/sso/callback";
+      if (!exactMatch && !sameOriginCallback) {
         return new Response(
           JSON.stringify({ error: "Redirect URI mismatch" }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
+    } catch {
+      return new Response(
+        JSON.stringify({ error: "Invalid redirect URI format" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
     }
 
     // Generate authorization code
