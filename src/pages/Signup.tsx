@@ -38,7 +38,13 @@ export default function SignupPage() {
     const { error } = await signUp(email, password, fullName);
     setLoading(false);
     if (error) {
-      toast.error(error.message);
+      const msg = (error as any)?.message || '';
+      const code = (error as any)?.code || '';
+      if (code === 'over_email_send_rate_limit' || msg.toLowerCase().includes('rate limit')) {
+        toast.error('Email rate limit reached. Please wait ~1 hour and try again, or sign in with an existing account.', { duration: 8000 });
+      } else {
+        toast.error(msg || 'Signup failed');
+      }
     } else {
       toast.success('Account created! Check your email to verify.');
       navigate('/login');
