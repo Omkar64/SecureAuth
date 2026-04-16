@@ -3,7 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { User, Session } from '@supabase/supabase-js';
 import { getDeviceFingerprint, getDeviceName } from '@/lib/deviceFingerprint';
 
-const createActiveSession = async (userId: string, ipAddress?: string | null) => {
+const createActiveSession = async (userId: string, ipAddress?: string | null, riskLevel: string = 'low') => {
   const sessionToken = crypto.randomUUID();
   await supabase.from('active_sessions').insert({
     user_id: userId,
@@ -12,7 +12,8 @@ const createActiveSession = async (userId: string, ipAddress?: string | null) =>
     browser: navigator.userAgent.substring(0, 100),
     ip_address: ipAddress || null,
     is_active: true,
-  });
+    risk_level: riskLevel,
+  } as any);
 };
 
 type AppRole = 'user' | 'admin' | 'security_analyst';
@@ -26,7 +27,7 @@ interface AuthContextType {
   otpVerified: boolean;
   pendingOtp: boolean;
   signUp: (email: string, password: string, fullName: string) => Promise<{ error: any }>;
-  signIn: (email: string, password: string) => Promise<{ error: any; needsOtp?: boolean }>;
+  signIn: (email: string, password: string) => Promise<{ error: any; needsOtp?: boolean; blocked?: boolean }>;
   signOut: () => Promise<void>;
   verifyOtp: (code: string) => Promise<{ error: any }>;
   trustCurrentDevice: () => Promise<void>;
@@ -46,6 +47,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [otpVerified, setOtpVerified] = useState(false);
   const [pendingOtp, setPendingOtp] = useState(false);
   const [detectedClientIp, setDetectedClientIp] = useState<string | null>(null);
+  const [pendingRiskLevel, setPendingRiskLevel] = useState<string>('low');
 
   const fetchUserData = async (userId: string) => {
     const [profileRes, rolesRes] = await Promise.all([
@@ -104,14 +106,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (checkData?.locked) {
         return { error: new Error(checkData.message || 'Account is locked. Please try again later.') };
       }
+      if (checkData?.blocked) {
+        return { error: new Error(checkData.message || 'Access blocked.'), blocked: true };
+      }
     } catch (e) {
       console.error('Lock check failed:', e);
     }
 
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    
+
     if (error) {
-      // Record failed attempt server-side
       try {
         const { data: failData } = await supabase.functions.invoke('check-login', {
           body: { email, action: 'failed' },
@@ -128,10 +132,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (data.user) {
-      // Record success and run anomaly detection
       const fingerprint = getDeviceFingerprint();
       let anomalyDetected = false;
       let detectedIp: string | null = null;
+      let riskLevel = 'low';
+      let isAdminUser = false;
+
+      // Check if user is admin (risk-based auth applies only to admins)
+      const { data: roleData } = await supabase
+        .from('user_roles')
+        .select('role')
+        .eq('user_id', data.user.id);
+      isAdminUser = !!roleData?.some((r: any) => r.role === 'admin');
 
       try {
         const { data: successData } = await supabase.functions.invoke('check-login', {
@@ -141,17 +153,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         detectedIp = successData?.clientIp || null;
         setDetectedClientIp(detectedIp);
 
-        // Check if anomaly detection flagged this login
-        if (successData?.anomaly?.detected && successData.anomaly.forceOtp) {
-          anomalyDetected = true;
-          console.warn('Login anomaly detected:', successData.anomaly.reasons);
+        if (successData?.anomaly?.detected) {
+          riskLevel = successData.anomaly.severity || 'medium';
+          if (successData.anomaly.forceOtp) {
+            anomalyDetected = true;
+            console.warn('Login anomaly detected:', successData.anomaly.reasons);
+          }
+          // Risk-based auth: HIGH risk for admins → block
+          if (isAdminUser && (riskLevel === 'critical' || (successData.anomaly.riskScore ?? 0) >= 70)) {
+            await supabase.auth.signOut();
+            return {
+              error: new Error('High-risk login detected for admin account. Access denied. Please contact support.'),
+              blocked: true,
+            };
+          }
         }
       } catch (e) {
         console.error('Success recording failed:', e);
       }
 
-      // Check if this is a trusted device (skip OTP unless anomaly forces it)
-      if (!anomalyDetected) {
+      setPendingRiskLevel(riskLevel);
+
+      // Adaptive auth:
+      // - Admins: ALWAYS require OTP (risk-based)
+      // - Regular users: skip OTP if trusted device + no anomaly
+      const requireOtpForAdmin = isAdminUser;
+
+      if (!anomalyDetected && !requireOtpForAdmin) {
         const { data: trustedDevice } = await supabase
           .from('trusted_devices')
           .select('id')
@@ -160,7 +188,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           .maybeSingle();
 
         if (trustedDevice) {
-          // Trusted device — update last_used and skip OTP
           await supabase
             .from('trusted_devices')
             .update({ last_used_at: new Date().toISOString() })
@@ -168,12 +195,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           setOtpVerified(true);
           setPendingOtp(false);
-          await createActiveSession(data.user.id, detectedIp);
+          await createActiveSession(data.user.id, detectedIp, riskLevel);
           return { error: null, needsOtp: false };
         }
       }
 
-      // Require OTP — either new device, anomaly detected, or not trusted
       setOtpVerified(false);
       setPendingOtp(true);
       return { error: null, needsOtp: true };
@@ -183,10 +209,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
-    // Deactivate all active sessions for this user before signing out
     if (user) {
       await supabase
         .from('active_sessions')
+        .update({ is_active: false })
+        .eq('user_id', user.id)
+        .eq('is_active', true);
+      // Also revoke all SSO app sessions on full logout
+      await supabase
+        .from('sso_app_sessions')
         .update({ is_active: false })
         .eq('user_id', user.id)
         .eq('is_active', true);
@@ -203,38 +234,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const verifyOtp = async (code: string) => {
     if (!user) return { error: new Error('Not authenticated') };
-    
-    const { data, error } = await supabase
-      .from('otp_codes')
-      .select('*')
-      .eq('user_id', user.id)
-      .eq('code', code)
-      .eq('used', false)
-      .gte('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
 
-    if (error || !data) {
-      return { error: new Error('Invalid or expired OTP code') };
+    // Use Supabase Auth's built-in email OTP verification via edge function
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return { error: new Error('Session expired') };
+
+    const { data, error } = await supabase.functions.invoke('verify-otp', {
+      body: { code },
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    });
+
+    if (error || !data?.success) {
+      return { error: new Error(data?.error || error?.message || 'Invalid or expired verification code') };
     }
-
-    await supabase
-      .from('otp_codes')
-      .update({ used: true })
-      .eq('id', data.id);
-
-    // Log OTP verification
-    await supabase.from('login_logs').insert({
-      user_id: user.id,
-      email: user.email,
-      status: 'otp_verified',
-      user_agent: navigator.userAgent,
-    } as any);
 
     setOtpVerified(true);
     setPendingOtp(false);
-    await createActiveSession(user.id, detectedClientIp);
+    await createActiveSession(user.id, detectedClientIp, pendingRiskLevel);
     return { error: null };
   };
 

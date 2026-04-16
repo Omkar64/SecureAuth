@@ -1,24 +1,26 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
-import { Shield, Clock, RefreshCw, CheckCircle2, Fingerprint } from 'lucide-react';
+import { Shield, Clock, RefreshCw, CheckCircle2, Fingerprint, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 
 export default function VerifyOtp() {
   const { user, verifyOtp, signOut, trustCurrentDevice } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirectUrl = searchParams.get('redirect');
   const [code, setCode] = useState(['', '', '', '', '', '']);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(60);
+  const [timeLeft, setTimeLeft] = useState(300); // 5 min for Supabase email OTP
   const [canResend, setCanResend] = useState(false);
-  const [testCode, setTestCode] = useState<string | null>(null);
   const [trustDevice, setTrustDevice] = useState(true);
+  const [otpSent, setOtpSent] = useState(false);
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const sentRef = useRef(false);
 
-  // Countdown timer
   useEffect(() => {
     if (timeLeft <= 0) {
       setCanResend(true);
@@ -28,17 +30,18 @@ export default function VerifyOtp() {
     return () => clearInterval(timer);
   }, [timeLeft]);
 
-  // Send OTP on mount
   useEffect(() => {
-    if (user) sendOtp();
-  }, []);
+    if (user && !sentRef.current) {
+      sentRef.current = true;
+      sendOtp();
+    }
+  }, [user]);
 
   const sendOtp = async () => {
     setSending(true);
     setCanResend(false);
-    setTimeLeft(60);
+    setTimeLeft(300);
     setCode(['', '', '', '', '', '']);
-    setTestCode(null);
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -52,15 +55,11 @@ export default function VerifyOtp() {
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
 
-      if (error) {
-        toast.error('Failed to send OTP');
-        console.error(error);
-      } else if (data?.code) {
-        // Email not configured — show code for testing
-        setTestCode(data.code);
-        toast.info(`Test mode: Your OTP is ${data.code}`, { duration: 10000 });
+      if (error || data?.error) {
+        toast.error(data?.error || 'Failed to send verification code');
       } else {
-        toast.success('Verification code sent to your email');
+        setOtpSent(true);
+        toast.success(`Verification code sent to ${user?.email}`);
       }
     } catch (e) {
       toast.error('Failed to send verification code');
@@ -70,17 +69,14 @@ export default function VerifyOtp() {
 
   const handleInput = (index: number, value: string) => {
     if (!/^\d*$/.test(value)) return;
-
     const newCode = [...code];
     newCode[index] = value.slice(-1);
     setCode(newCode);
 
-    // Auto-focus next input
     if (value && index < 5) {
       inputRefs.current[index + 1]?.focus();
     }
 
-    // Auto-submit when all 6 digits entered
     if (newCode.every((d) => d !== '') && newCode.join('').length === 6) {
       handleVerify(newCode.join(''));
     }
@@ -96,15 +92,10 @@ export default function VerifyOtp() {
     e.preventDefault();
     const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
     const newCode = [...code];
-    for (let i = 0; i < pasted.length; i++) {
-      newCode[i] = pasted[i];
-    }
+    for (let i = 0; i < pasted.length; i++) newCode[i] = pasted[i];
     setCode(newCode);
-    if (pasted.length === 6) {
-      handleVerify(pasted);
-    } else {
-      inputRefs.current[Math.min(pasted.length, 5)]?.focus();
-    }
+    if (pasted.length === 6) handleVerify(pasted);
+    else inputRefs.current[Math.min(pasted.length, 5)]?.focus();
   };
 
   const handleVerify = async (otpCode: string) => {
@@ -123,7 +114,7 @@ export default function VerifyOtp() {
       } else {
         toast.success('Identity verified successfully');
       }
-      navigate('/dashboard');
+      navigate(redirectUrl || '/dashboard');
     }
   };
 
@@ -137,7 +128,6 @@ export default function VerifyOtp() {
     <div className="flex min-h-screen items-center justify-center bg-background grid-bg p-4">
       <div className="w-full max-w-md animate-fade-in-up">
         <div className="cyber-card p-8 space-y-6">
-          {/* Header */}
           <div className="text-center space-y-2">
             <div className="flex justify-center">
               <div className="rounded-full bg-primary/10 p-3 cyber-glow">
@@ -153,17 +143,15 @@ export default function VerifyOtp() {
             </p>
           </div>
 
-          {/* Test mode indicator */}
-          {testCode && (
-            <div className="bg-warning/10 border border-warning/30 rounded-md p-3 text-center">
-              <p className="text-xs text-warning font-mono">
-                ⚠ TEST MODE — Email not configured
+          {otpSent && (
+            <div className="bg-success/5 border border-success/20 rounded-md p-3 flex items-center gap-2">
+              <Mail className="h-4 w-4 text-success flex-shrink-0" />
+              <p className="text-xs text-success font-mono">
+                Email sent — check your inbox (and spam folder)
               </p>
-              <p className="text-lg font-bold font-mono text-warning tracking-widest mt-1">{testCode}</p>
             </div>
           )}
 
-          {/* OTP Input */}
           <div className="flex justify-center gap-3" onPaste={handlePaste}>
             {code.map((digit, index) => (
               <input
@@ -182,10 +170,9 @@ export default function VerifyOtp() {
             ))}
           </div>
 
-          {/* Timer */}
           <div className="flex items-center justify-center gap-2">
-            <Clock className={`h-4 w-4 ${timeLeft <= 10 ? 'text-destructive' : 'text-muted-foreground'}`} />
-            <span className={`font-mono text-sm ${timeLeft <= 10 ? 'text-destructive' : 'text-muted-foreground'}`}>
+            <Clock className={`h-4 w-4 ${timeLeft <= 30 ? 'text-destructive' : 'text-muted-foreground'}`} />
+            <span className={`font-mono text-sm ${timeLeft <= 30 ? 'text-destructive' : 'text-muted-foreground'}`}>
               {timeLeft > 0 ? (
                 <>Code expires in <span className="font-bold">{formatTime(timeLeft)}</span></>
               ) : (
@@ -194,17 +181,15 @@ export default function VerifyOtp() {
             </span>
           </div>
 
-          {/* Progress bar */}
           <div className="h-1 bg-secondary rounded-full overflow-hidden">
             <div
               className={`h-full transition-all duration-1000 ease-linear rounded-full ${
-                timeLeft <= 10 ? 'bg-destructive' : timeLeft <= 30 ? 'bg-warning' : 'bg-primary'
+                timeLeft <= 30 ? 'bg-destructive' : timeLeft <= 60 ? 'bg-warning' : 'bg-primary'
               }`}
-              style={{ width: `${(timeLeft / 60) * 100}%` }}
+              style={{ width: `${(timeLeft / 300) * 100}%` }}
             />
           </div>
 
-          {/* Trust device toggle */}
           <label className="flex items-center gap-3 cursor-pointer group p-3 rounded-md bg-secondary/50 border border-border/50 hover:border-primary/30 transition-colors">
             <div className="relative">
               <input
@@ -223,12 +208,11 @@ export default function VerifyOtp() {
               <Fingerprint className="h-4 w-4 text-primary" />
               <div>
                 <p className="text-sm font-medium text-foreground">Trust this device</p>
-                <p className="text-xs text-muted-foreground">Skip OTP on future logins from this browser</p>
+                <p className="text-xs text-muted-foreground">Skip OTP on future logins (non-admin only)</p>
               </div>
             </div>
           </label>
 
-          {/* Actions */}
           <div className="space-y-3">
             <Button
               variant="cyber"
@@ -237,15 +221,9 @@ export default function VerifyOtp() {
               onClick={() => handleVerify(code.join(''))}
             >
               {loading ? (
-                <>
-                  <RefreshCw className="h-4 w-4 animate-spin mr-2" />
-                  Verifying...
-                </>
+                <><RefreshCw className="h-4 w-4 animate-spin mr-2" />Verifying...</>
               ) : (
-                <>
-                  <CheckCircle2 className="h-4 w-4 mr-2" />
-                  Verify Code
-                </>
+                <><CheckCircle2 className="h-4 w-4 mr-2" />Verify Code</>
               )}
             </Button>
 
@@ -256,20 +234,13 @@ export default function VerifyOtp() {
               onClick={sendOtp}
             >
               {sending ? (
-                <>
-                  <RefreshCw className="h-4 w-4 animate-spin mr-2" />
-                  Sending...
-                </>
+                <><RefreshCw className="h-4 w-4 animate-spin mr-2" />Sending...</>
               ) : (
-                <>
-                  <RefreshCw className="h-4 w-4 mr-2" />
-                  Resend Code
-                </>
+                <><RefreshCw className="h-4 w-4 mr-2" />Resend Code</>
               )}
             </Button>
           </div>
 
-          {/* Back to login */}
           <button
             onClick={async () => { await signOut(); navigate('/login'); }}
             className="w-full text-center text-sm text-muted-foreground hover:text-foreground transition-colors"
