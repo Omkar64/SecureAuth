@@ -92,7 +92,7 @@ export default function SsoApplications() {
   };
 
   const handleLaunchApp = (app: any) => {
-    // Map app names to demo types
+    // Map app names to demo types for the state param
     const appTypeMap: Record<string, string> = {
       'Secure CRM': 'crm',
       'Analytics Dashboard': 'analytics',
@@ -100,7 +100,16 @@ export default function SsoApplications() {
       'Employee Portal': 'portal',
     };
     const appType = appTypeMap[app.application_name] || 'crm';
-    window.open(`${window.location.origin}/sso/app-demo?app=${appType}`, '_blank');
+    // Initiate proper SSO flow via authorize endpoint (redirects to /sso/callback)
+    const redirectUri = `${window.location.origin}/sso/callback`;
+    const params = new URLSearchParams({
+      client_id: app.client_id,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: (app.allowed_scopes || ['openid', 'profile', 'email']).join(' '),
+      state: appType,
+    });
+    window.location.href = `/sso/authorize?${params.toString()}`;
   };
 
   const activeSessions = sessions.filter(s => s.is_active);

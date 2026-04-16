@@ -65,8 +65,12 @@ export default function SsoAuthorizePage() {
       }
 
       toast.success('Access granted!');
-      // Redirect to the application with the authorization code
-      window.location.href = `${redirectUri}?code=${data.authorization_code}`;
+      // Redirect to the application with the authorization code (preserve state)
+      const stateParam = searchParams.get('state');
+      const url = new URL(redirectUri!);
+      url.searchParams.set('code', data.authorization_code);
+      if (stateParam) url.searchParams.set('state', stateParam);
+      window.location.href = url.toString();
     } catch (err: any) {
       toast.error(err.message || 'Authorization failed');
       setAuthorizing(false);
