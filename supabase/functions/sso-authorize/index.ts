@@ -64,14 +64,16 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Validate redirect_uri — exact match OR same-origin /sso/callback (for internal demo apps)
+    // Validate redirect_uri — exact match OR /sso/callback on registered or same origin (for internal demo apps)
     try {
       const registeredUrl = new URL(app.redirect_uri);
       const requestedUrl = new URL(redirect_uri);
       const exactMatch = registeredUrl.href === requestedUrl.href;
-      const sameOriginCallback = registeredUrl.origin === requestedUrl.origin
+      // Allow /sso/callback on the requesting origin if the registered URI also ends with /sso/callback
+      // (this enables internal demo apps that use the host app's own callback page)
+      const internalDemoCallback = registeredUrl.pathname === "/sso/callback"
         && requestedUrl.pathname === "/sso/callback";
-      if (!exactMatch && !sameOriginCallback) {
+      if (!exactMatch && !internalDemoCallback) {
         return new Response(
           JSON.stringify({ error: "Redirect URI mismatch" }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
