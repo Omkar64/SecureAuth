@@ -88,7 +88,26 @@ export default function SsoCallback() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background grid-bg p-4">
       <div className="cyber-card p-8 max-w-lg text-center space-y-6">
-        {tokenInfo ? (
+        {exchangeError ? (
+          <>
+            <AlertTriangle className="h-14 w-14 text-destructive mx-auto" />
+            <div className="space-y-2">
+              <h1 className="text-2xl font-bold text-foreground">Token Exchange Failed</h1>
+              <p className="text-sm text-muted-foreground">{exchangeError}</p>
+              <p className="text-xs text-muted-foreground">
+                Authorization codes are single-use and expire in 5 minutes. Start the SSO flow again to get a fresh code.
+              </p>
+            </div>
+            <div className="flex gap-2 justify-center">
+              <Button variant="cyber-outline" onClick={() => navigate('/sso/applications')}>
+                Back to Applications
+              </Button>
+              <Button variant="cyber" onClick={() => navigate('/dashboard')}>
+                Dashboard
+              </Button>
+            </div>
+          </>
+        ) : tokenInfo ? (
           <>
             <CheckCircle className="h-14 w-14 text-success mx-auto" />
             <div className="space-y-2">
