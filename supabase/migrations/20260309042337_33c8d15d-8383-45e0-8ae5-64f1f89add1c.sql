@@ -1,0 +1,1 @@
+ALTER TABLE security_policies ADD CONSTRAINT security_policies_policy_key_unique UNIQUE (policy_key);
