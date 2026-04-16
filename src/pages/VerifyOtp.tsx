@@ -18,6 +18,7 @@ export default function VerifyOtp() {
   const [canResend, setCanResend] = useState(false);
   const [trustDevice, setTrustDevice] = useState(true);
   const [otpSent, setOtpSent] = useState(false);
+  const [debugCode, setDebugCode] = useState<string | null>(null);
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const sentRef = useRef(false);
 
@@ -59,6 +60,7 @@ export default function VerifyOtp() {
         toast.error(data?.error || 'Failed to send verification code');
       } else {
         setOtpSent(true);
+        if (data?.debug_code) setDebugCode(data.debug_code);
         toast.success(`Verification code sent to ${user?.email}`);
       }
     } catch (e) {
@@ -144,11 +146,19 @@ export default function VerifyOtp() {
           </div>
 
           {otpSent && (
-            <div className="bg-success/5 border border-success/20 rounded-md p-3 flex items-center gap-2">
-              <Mail className="h-4 w-4 text-success flex-shrink-0" />
-              <p className="text-xs text-success font-mono">
-                Email sent — check your inbox (and spam folder)
-              </p>
+            <div className="bg-success/5 border border-success/20 rounded-md p-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <Mail className="h-4 w-4 text-success flex-shrink-0" />
+                <p className="text-xs text-success font-mono">
+                  Email sent — check your inbox (and spam folder)
+                </p>
+              </div>
+              {debugCode && (
+                <div className="text-xs font-mono text-warning border-t border-success/20 pt-2">
+                  <span className="text-muted-foreground">Dev fallback (email template missing <code>{'{{ .Token }}'}</code>):</span>{' '}
+                  <span className="text-foreground font-bold tracking-widest">{debugCode}</span>
+                </div>
+              )}
             </div>
           )}
 

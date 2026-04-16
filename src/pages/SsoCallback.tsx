@@ -1,5 +1,5 @@
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { CheckCircle, AlertTriangle, Shield, Loader2 } from 'lucide-react';
@@ -17,9 +17,15 @@ export default function SsoCallback() {
   const state = searchParams.get('state'); // optional — encoded app type
   const [exchanging, setExchanging] = useState(false);
   const [tokenInfo, setTokenInfo] = useState<any>(null);
+  const [exchangeError, setExchangeError] = useState<string | null>(null);
+  const exchangeStartedRef = useRef(false);
 
   useEffect(() => {
     if (!code || error) return;
+    // Prevent double-invocation (StrictMode + re-renders) which would mark the
+    // single-use auth code as `used` on the first call and fail every retry.
+    if (exchangeStartedRef.current) return;
+    exchangeStartedRef.current = true;
 
     const exchangeToken = async () => {
       setExchanging(true);
@@ -31,14 +37,16 @@ export default function SsoCallback() {
           return;
         }
 
-        // Exchange auth code for token
+        // Exchange auth code for token (bearer-authenticated for the internal demo flow)
         const { data, error: tokenError } = await supabase.functions.invoke('sso-token', {
           body: { code, grant_type: 'authorization_code' },
           headers: { Authorization: `Bearer ${session.access_token}` },
         });
 
         if (tokenError || data?.error) {
-          toast.error(data?.error || 'Token exchange failed');
+          const msg = data?.error || tokenError?.message || 'Token exchange failed';
+          setExchangeError(msg);
+          toast.error(msg);
           setExchanging(false);
           return;
         }
@@ -46,12 +54,12 @@ export default function SsoCallback() {
         setTokenInfo(data);
         toast.success('SSO authentication complete');
 
-        // Auto-redirect to app demo with the token info, after a brief preview
         setTimeout(() => {
           const appType = state || 'crm';
           navigate(`/sso/app-demo?app=${appType}&sso_token=${data.access_token?.slice(0, 16) || ''}`);
         }, 1500);
       } catch (e: any) {
+        setExchangeError(e.message || 'SSO callback failed');
         toast.error(e.message || 'SSO callback failed');
         setExchanging(false);
       }
