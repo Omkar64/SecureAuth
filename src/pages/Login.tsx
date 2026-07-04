@@ -31,10 +31,14 @@ export default function LoginPage() {
     }
     setLockMessage(null);
     setLoading(true);
-    const { error, needsOtp } = await signIn(email, password);
+    const { error, needsOtp, blocked } = await signIn(email, password);
     setLoading(false);
     if (error) {
       const msg = error.message;
+      if (blocked) {
+        toast.error('Access denied. Your IP has been blocked.');
+        return;
+      }
       if (msg.includes('locked') || msg.includes('Locked')) {
         setLockMessage(msg);
       }

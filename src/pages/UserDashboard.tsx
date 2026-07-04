@@ -5,11 +5,27 @@ import { supabase } from '@/integrations/supabase/client';
 import { Progress } from '@/components/ui/progress';
 import { formatToIST } from '@/lib/dateUtils';
 
+type ScoreBreakdown = {
+  hasTrustedDevice: boolean;
+  hasNoUnreadAlerts: boolean;
+  hasFreshPassword: boolean;
+  hasRecentLoginActivity: boolean;
+  hasMatureAccount: boolean;
+};
+
 export default function UserDashboard() {
   const { user, profile, roles } = useAuth();
   const [loginLogs, setLoginLogs] = useState<any[]>([]);
   const [devices, setDevices] = useState<any[]>([]);
   const [alerts, setAlerts] = useState<any[]>([]);
+  const [calculatedSecurityScore, setCalculatedSecurityScore] = useState<number | null>(null);
+  const [scoreBreakdown, setScoreBreakdown] = useState<ScoreBreakdown>({
+    hasTrustedDevice: false,
+    hasNoUnreadAlerts: false,
+    hasFreshPassword: false,
+    hasRecentLoginActivity: false,
+    hasMatureAccount: false,
+  });
 
   useEffect(() => {
     if (!user) return;
@@ -39,16 +55,20 @@ export default function UserDashboard() {
       const { data: profileRes } = await supabase.from('profiles').select('*').eq('user_id', user.id).single();
 
       // Recalculate security score on dashboard load
+      const hasTrustedDevice = (devicesRes.data?.length ?? 0) > 0;
+      const hasNoUnreadAlerts = (alertsRes.data?.length ?? 0) === 0;
       let score = 20; // password set
-      if ((devicesRes.data?.length ?? 0) > 0) score += 10; // trusted device
+      if (hasTrustedDevice) score += 10; // trusted device
       score += 30; // MFA enabled (always on)
-      if ((alertsRes.data?.length ?? 0) === 0) score += 10; // no alerts
+      if (hasNoUnreadAlerts) score += 10; // no unread alerts
 
       // Password age: +10 if changed within last 90 days
       const profileData = profileRes;
+      let hasFreshPassword = false;
       if (profileData?.password_changed_at) {
         const daysSinceChange = (Date.now() - new Date(profileData.password_changed_at).getTime()) / (1000 * 60 * 60 * 24);
-        if (daysSinceChange <= 90) score += 10;
+        hasFreshPassword = daysSinceChange <= 90;
+        if (hasFreshPassword) score += 10;
       }
 
       // Login frequency: +10 if 3+ logins in last 30 days
@@ -56,19 +76,31 @@ export default function UserDashboard() {
         const age = (Date.now() - new Date(l.created_at).getTime()) / (1000 * 60 * 60 * 24);
         return age <= 30 && l.status === 'success';
       });
-      if (recentLogins.length >= 3) score += 10;
+      const hasRecentLoginActivity = recentLogins.length >= 3;
+      if (hasRecentLoginActivity) score += 10;
 
       // Account age: +10 if account older than 30 days
+      let hasMatureAccount = false;
       if (profileData?.created_at) {
         const accountAge = (Date.now() - new Date(profileData.created_at).getTime()) / (1000 * 60 * 60 * 24);
-        if (accountAge >= 30) score += 10;
+        hasMatureAccount = accountAge >= 30;
+        if (hasMatureAccount) score += 10;
       }
 
-      await supabase.from('profiles').update({ security_score: Math.min(score, 100) }).eq('user_id', user.id);
+      const finalScore = Math.min(score, 100);
+      setCalculatedSecurityScore(finalScore);
+      setScoreBreakdown({
+        hasTrustedDevice,
+        hasNoUnreadAlerts,
+        hasFreshPassword,
+        hasRecentLoginActivity,
+        hasMatureAccount,
+      });
+      await supabase.from('profiles').update({ security_score: finalScore }).eq('user_id', user.id);
     });
   }, [user]);
 
-  const securityScore = profile?.security_score ?? 50;
+  const securityScore = calculatedSecurityScore ?? profile?.security_score ?? 50;
   const scoreColor = securityScore >= 80 ? 'text-success' : securityScore >= 50 ? 'text-warning' : 'text-destructive';
   const scoreLabel = securityScore >= 80 ? 'SECURE' : securityScore >= 50 ? 'MODERATE' : 'AT RISK';
 
@@ -139,12 +171,12 @@ export default function UserDashboard() {
         <Progress value={securityScore} className="h-3" />
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs font-mono text-muted-foreground">
           <span>✓ Password Set (+20)</span>
-          <span>{devices.length > 0 ? '✓' : '○'} Trusted Device (+10)</span>
+          <span>{scoreBreakdown.hasTrustedDevice ? '✓' : '○'} Trusted Device (+10)</span>
           <span>✓ MFA Enabled (+30)</span>
-          <span>{alerts.length === 0 ? '✓' : '✗'} No Alerts (+10)</span>
-          <span>{profile?.password_changed_at && (Date.now() - new Date(profile.password_changed_at).getTime()) / 86400000 <= 90 ? '✓' : '○'} Fresh Password (+10)</span>
-          <span>{loginLogs.filter(l => l.status === 'success' && (Date.now() - new Date(l.created_at).getTime()) / 86400000 <= 30).length >= 3 ? '✓' : '○'} Active User (+10)</span>
-          <span>{profile?.created_at && (Date.now() - new Date(profile.created_at).getTime()) / 86400000 >= 30 ? '✓' : '○'} Account Age (+10)</span>
+          <span>{scoreBreakdown.hasNoUnreadAlerts ? '✓' : '✗'} No Unread Alerts (+10)</span>
+          <span>{scoreBreakdown.hasFreshPassword ? '✓' : '○'} Fresh Password (+10)</span>
+          <span>{scoreBreakdown.hasRecentLoginActivity ? '✓' : '○'} Active User (+10)</span>
+          <span>{scoreBreakdown.hasMatureAccount ? '✓' : '○'} Account Age (+10)</span>
         </div>
       </div>
 
@@ -164,13 +196,23 @@ export default function UserDashboard() {
         ))}
       </div>
 
-      {/* Unread Alerts */}
-      {alerts.length > 0 && (
-        <div className="cyber-card p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Bell className="h-5 w-5 text-warning" />
-            <h2 className="text-lg font-bold">Recent Alerts</h2>
+      {/* Alert Health */}
+      <div className="cyber-card p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <Bell className={`h-5 w-5 ${alerts.length > 0 ? 'text-warning' : 'text-success'}`} />
+          <h2 className="text-lg font-bold">Alert Status</h2>
+        </div>
+        {alerts.length === 0 ? (
+          <div className="flex items-start gap-3 p-4 rounded-md border border-success/20 bg-success/5">
+            <CheckCircle2 className="h-5 w-5 text-success mt-0.5" />
+            <div>
+              <p className="text-sm font-medium text-success">No unread security alerts</p>
+              <p className="text-xs text-muted-foreground">
+                This means no current suspicious activity is waiting for your review. The alert system is still active and will show incidents here when they are detected.
+              </p>
+            </div>
           </div>
+        ) : (
           <div className="space-y-2">
             {alerts.map((alert) => (
               <div key={alert.id} className="flex items-center gap-3 p-3 bg-warning/5 rounded-md border border-warning/20">
@@ -183,8 +225,8 @@ export default function UserDashboard() {
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Recent Login Activity */}
       <div className="cyber-card p-6 space-y-4">

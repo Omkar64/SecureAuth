@@ -5,6 +5,16 @@ import { getDeviceFingerprint, getDeviceName } from '@/lib/deviceFingerprint';
 
 const DEMO_ADMIN_EMAIL = 'admin@securehub.io';
 
+async function getClientIP(): Promise<string> {
+  try {
+    const res = await fetch('https://api.ipify.org?format=json');
+    const data = await res.json();
+    return data.ip;
+  } catch {
+    return 'unknown';
+  }
+}
+
 const createActiveSession = async (userId: string, ipAddress?: string | null, riskLevel: string = 'low') => {
   const sessionToken = crypto.randomUUID();
   await supabase.from('active_sessions').insert({
@@ -100,19 +110,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signIn = async (email: string, password: string) => {
-    // Pre-login: check if account is locked
+    // Get client IP for blocking check
+    const clientIp = await getClientIP();
+    
+    // Direct database check FIRST - most reliable
     try {
-      const { data: checkData } = await supabase.functions.invoke('check-login', {
-        body: { email, action: 'check' },
+      const { data: isBlocked } = await supabase.rpc('is_ip_blocked', { check_ip: clientIp });
+      if (isBlocked) {
+        console.warn('IP blocked by direct DB check:', clientIp);
+        return { error: new Error('Access denied. Your IP has been blocked.'), blocked: true };
+      }
+    } catch (e) {
+      console.error('Direct DB block check failed:', e);
+    }
+
+    // Edge function check as secondary
+    try {
+      const response = await supabase.functions.invoke('check-login', {
+        body: { email, action: 'check', ip_address: clientIp },
       });
+      
+      if (response.status === 403) {
+        console.warn('IP blocked by edge function (403):', clientIp);
+        return { error: new Error('Access denied from this IP address.'), blocked: true };
+      }
+      
+      const checkData = response.data;
+      if (checkData?.blocked) {
+        console.warn('IP blocked by edge function (data):', clientIp);
+        return { error: new Error(checkData.message || 'Access blocked.'), blocked: true };
+      }
       if (checkData?.locked) {
         return { error: new Error(checkData.message || 'Account is locked. Please try again later.') };
       }
-      if (checkData?.blocked) {
-        return { error: new Error(checkData.message || 'Access blocked.'), blocked: true };
-      }
-    } catch (e) {
-      console.error('Lock check failed:', e);
+    } catch (e: any) {
+      console.error('Edge function block check failed:', e);
     }
 
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
